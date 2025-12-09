@@ -1,7 +1,5 @@
-// This file has intentional slop for testing
-
-export function processUserData(data: unknown[]) {
-  const results = [];
+export function processUserData<T>(data: T[]): T[] {
+  const results: T[] = [];
   
   if (data) {
     for (const item of data) {
@@ -12,6 +10,12 @@ export function processUserData(data: unknown[]) {
   return results;
 }
 
-export function getUserData(id: string) {
+export const getUserData = (id: string): User | null => {
+  // Implementation here
   return null;
+}
+
+interface User {
+  id: string;
+  name: string;
 }

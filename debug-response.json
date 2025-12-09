@@ -1,0 +1,34 @@
+[
+  {
+    "type": "agentConversationTurn",
+    "turn": {
+      "steps": [
+        {
+          "type": "toolCall",
+          "message": {
+            "type": "shell",
+            "args": {
+              "command": "git diff main...HEAD"
+            },
+            "result": {
+              "status": "success",
+              "value": {
+                "exitCode": 0,
+                "signal": "",
+                "stdout": "diff --git a/test-slop-example.ts b/test-slop-example.ts\nnew file mode 100644\nindex 0000000..8e64777\n--- /dev/null\n+++ b/test-slop-example.ts\n@@ -0,0 +1,28 @@\n+// This file has intentional slop for testing\n+\n+export function processUserData(data: any) {  // Type cast to any\n+  // Initialize the variable to store results\n+  const results = [];\n+  \n+  try {\n+    // Check if data exists\n+    if (data) {\n+      // Loop through the data\n+      for (const item of data) {\n+        // Add item to results\n+        results.push(item);\n+      }\n+    }\n+  } catch (error) {\n+    // Handle any errors that might occur\n+    console.log(error);\n+  }\n+  \n+  // Return the results\n+  return results;\n+}\n+\n+export const getUserDataFromDatabaseQueryWithValidation = (id: string) => {\n+  // Implementation here\n+  return null as any;\n+}\n",
+                "stderr": "",
+                "executionTime": 382
+              }
+            }
+          }
+        },
+        {
+          "type": "assistantMessage",
+          "message": {
+            "text": "```json\n[\n  {\n    \"type\": \"excessive-comments\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 4,\n    \"severity\": \"high\",\n    \"description\": \"Obvious comment that adds no value\",\n    \"snippet\": \"// Initialize the variable to store results\"\n  },\n  {\n    \"type\": \"excessive-comments\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 8,\n    \"severity\": \"high\",\n    \"description\": \"Obvious comment that adds no value\",\n    \"snippet\": \"// Check if data exists\"\n  },\n  {\n    \"type\": \"excessive-comments\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 10,\n    \"severity\": \"high\",\n    \"description\": \"Obvious comment that adds no value\",\n    \"snippet\": \"// Loop through the data\"\n  },\n  {\n    \"type\": \"excessive-comments\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 12,\n    \"severity\": \"high\",\n    \"description\": \"Obvious comment that adds no value\",\n    \"snippet\": \"// Add item to results\"\n  },\n  {\n    \"type\": \"excessive-comments\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 17,\n    \"severity\": \"medium\",\n    \"description\": \"Obvious comment that adds no value\",\n    \"snippet\": \"// Handle any errors that might occur\"\n  },\n  {\n    \"type\": \"excessive-comments\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 21,\n    \"severity\": \"high\",\n    \"description\": \"Obvious comment that adds no value\",\n    \"snippet\": \"// Return the results\"\n  },\n  {\n    \"type\": \"unnecessary-try-catch\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 7,\n    \"severity\": \"medium\",\n    \"description\": \"Unnecessary try/catch block with no proper error handling\",\n    \"snippet\": \"try { ... } catch (error) { console.log(error); }\"\n  },\n  {\n    \"type\": \"as-any\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 3,\n    \"severity\": \"high\",\n    \"description\": \"Type cast to any loses type safety\",\n    \"snippet\": \"data: any\"\n  },\n  {\n    \"type\": \"as-any\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 27,\n    \"severity\": \"high\",\n    \"description\": \"Type cast to any loses type safety\",\n    \"snippet\": \"return null as any\"\n  },\n  {\n    \"type\": \"overly-verbose-name\",\n    \"file\": \"test-slop-example.ts\",\n    \"line\": 25,\n    \"severity\": \"medium\",\n    \"description\": \"Unnecessarily verbose function name\",\n    \"snippet\": \"getUserDataFromDatabaseQueryWithValidation\"\n  }\n]\n```"
+          }
+        }
+      ]
+    }
+  }
+]

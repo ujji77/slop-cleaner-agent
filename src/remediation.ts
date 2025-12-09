@@ -4,13 +4,17 @@ import { SlopIssue } from './types.js';
 import { prompt, getSeverityBadge, formatType } from './utils.js';
 
 export async function interactiveRemediation(agent: CursorAgent, issues: SlopIssue[]): Promise<void> {
-  console.log(chalk.bold('\n🔧 Remediation Options:\n'));
-  console.log('1. Auto-fix all issues');
-  console.log('2. Fix by severity (high first)');
-  console.log('3. Review and fix individually');
-  console.log('4. Export report and exit\n');
+  console.log(chalk.bold.cyan('╔════════════════════════════════════════════════╗'));
+  console.log(chalk.bold.cyan('║           🔧 Remediation Options               ║'));
+  console.log(chalk.bold.cyan('╚════════════════════════════════════════════════╝\n'));
+  
+  console.log('  1. 🚀 Auto-fix all issues');
+  console.log('  2. 🎯 Fix high-severity only');
+  console.log('  3. 👀 Review individually');
+  console.log('  4. 📄 Show detailed report');
+  console.log('  5. 🚪 Exit\n');
 
-  const choice = await prompt('Select option (1-4): ');
+  const choice = await prompt(chalk.cyan('  Select option (1-5): '));
 
   switch (choice) {
     case '1':
@@ -23,153 +27,144 @@ export async function interactiveRemediation(agent: CursorAgent, issues: SlopIss
       await reviewIndividually(agent, issues);
       break;
     case '4':
-      exportReport(issues);
+      showDetailedReport(issues);
+      await interactiveRemediation(agent, issues); // Loop back
+      break;
+    case '5':
+      console.log(chalk.dim('\n  Exiting...\n'));
       break;
     default:
-      console.log(chalk.yellow('Invalid option'));
+      console.log(chalk.yellow('\n  Invalid option\n'));
   }
 }
 
 async function autoFixAll(agent: CursorAgent, issues: SlopIssue[]): Promise<void> {
-  console.log(chalk.yellow('\n⚡ Auto-fixing all issues...\n'));
+  console.log(chalk.yellow('\n  ⚡ Auto-fixing all issues...\n'));
+
+  const startTime = Date.now();
+  let filesFixed = new Set<string>();
 
   const { stream } = agent.submit({
     message: `
-Remove all AI-generated slop from the files with these issues:
+Fix these slop issues. For each file, make ALL fixes at once:
 
 ${JSON.stringify(issues, null, 2)}
 
-For each issue:
-- Remove excessive comments that humans wouldn't write
-- Remove unnecessary defensive checks in trusted code paths
-- Remove 'as any' casts and fix types properly
-- Make code style consistent with the rest of the file
-
 Rules:
-- DO NOT change functionality
-- DO NOT remove legitimate error handling
-- Keep the code working exactly as before
+- Remove obvious comments
+- Remove unnecessary try/catch
+- Fix "as any" with proper types
+- Shorten verbose names
+- Keep functionality identical
 
-At the end, provide ONLY a 1-3 sentence summary of what you changed.
+Respond with: "Fixed N issues in M files: [summary]"
     `.trim()
   });
 
   for await (const update of stream) {
     if (update.type === 'text-delta') {
-      process.stdout.write(update.text);
+      process.stdout.write(chalk.dim(update.text));
     }
     if (update.type === 'tool-call-completed') {
       if (update.toolCall.type === 'write' || update.toolCall.type === 'edit') {
-        const path = update.toolCall.args?.path || 'file';
-        console.log(chalk.green(`\n✓ Fixed: ${path}`));
+        const path = (update.toolCall.args as any)?.path;
+        if (path) {
+          filesFixed.add(path);
+          console.log(chalk.green(`\n  ✓ Fixed: ${path.replace(process.cwd(), '.')}`));
+        }
       }
     }
   }
 
-  console.log(chalk.green.bold('\n✅ All fixes applied!\n'));
+  const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+  
+  console.log(chalk.green.bold(`\n  ✅ Complete! Fixed ${filesFixed.size} file(s) in ${duration}s\n`));
+  console.log(chalk.dim('  💡 Review changes with: git diff\n'));
 }
 
 async function fixBySeverity(agent: CursorAgent, issues: SlopIssue[]): Promise<void> {
   const highSeverity = issues.filter(i => i.severity === 'high');
   
   if (highSeverity.length === 0) {
-    console.log(chalk.green('No high-severity issues to fix!'));
+    console.log(chalk.green('\n  ✨ No high-severity issues!\n'));
     return;
   }
 
-  console.log(chalk.red(`\n🔴 Fixing ${highSeverity.length} high-severity issues...\n`));
+  console.log(chalk.red(`\n  🔴 Fixing ${highSeverity.length} high-severity issues...\n`));
 
-  for (const issue of highSeverity) {
-    console.log(chalk.dim(`Fixing: ${issue.file}:${issue.line} - ${issue.description}`));
+  const groupedByFile = highSeverity.reduce((acc, issue) => {
+    if (!acc[issue.file]) acc[issue.file] = [];
+    acc[issue.file].push(issue);
+    return acc;
+  }, {} as Record<string, SlopIssue[]>);
+
+  for (const [file, fileIssues] of Object.entries(groupedByFile)) {
+    console.log(chalk.dim(`  Processing ${file}...`));
     
     const { conversation } = agent.submit({
-      message: `
-Fix this specific slop issue:
-File: ${issue.file}
-Line: ${issue.line}
-Type: ${issue.type}
-Problem: ${issue.description}
-
-Remove the slop while preserving functionality.
-Respond with only: "Fixed: [1 sentence summary]"
-      `.trim()
+      message: `Fix these high-severity issues in ${file}:\n${JSON.stringify(fileIssues, null, 2)}`
     });
 
     await conversation;
+    console.log(chalk.green(`  ✓ Fixed ${fileIssues.length} issue(s) in ${file}`));
   }
 
-  console.log(chalk.green.bold('\n✅ High-severity issues fixed!\n'));
-  
-  const mediumSeverity = issues.filter(i => i.severity === 'medium');
-  if (mediumSeverity.length > 0) {
-    const continueWithMedium = await prompt(`Continue with ${mediumSeverity.length} medium severity issues? (y/n): `);
-    if (continueWithMedium.toLowerCase() === 'y') {
-      await fixMediumSeverity(agent, mediumSeverity);
-    }
-  }
-}
-
-async function fixMediumSeverity(agent: CursorAgent, issues: SlopIssue[]): Promise<void> {
-  console.log(chalk.yellow(`\n🟡 Fixing ${issues.length} medium-severity issues...\n`));
-
-  for (const issue of issues) {
-    console.log(chalk.dim(`Fixing: ${issue.file}:${issue.line}`));
-    
-    const { conversation } = agent.submit({
-      message: `Fix the slop at ${issue.file}:${issue.line}: ${issue.description}`
-    });
-
-    await conversation;
-  }
-
-  console.log(chalk.green.bold('\n✅ Medium-severity issues fixed!\n'));
+  console.log(chalk.green.bold('\n  ✅ High-severity issues resolved!\n'));
 }
 
 async function reviewIndividually(agent: CursorAgent, issues: SlopIssue[]): Promise<void> {
-  console.log(chalk.bold('\n👀 Review Mode\n'));
+  console.log(chalk.bold('\n  👀 Review Mode\n'));
 
   for (let i = 0; i < issues.length; i++) {
     const issue = issues[i];
     
-    console.log(chalk.gray('─'.repeat(60)));
-    console.log(`${chalk.bold(`Issue ${i + 1}/${issues.length}`)} ${getSeverityBadge(issue.severity)}`);
-    console.log(`${chalk.dim('File:')} ${issue.file}:${issue.line}`);
-    console.log(`${chalk.dim('Type:')} ${formatType(issue.type)}`);
-    console.log(`${chalk.dim('Issue:')} ${issue.description}\n`);
-    console.log(chalk.dim(issue.snippet));
-    console.log();
+    console.log(chalk.cyan('  ─'.repeat(30)));
+    console.log(`  ${chalk.bold(`Issue ${i + 1}/${issues.length}`)} ${getSeverityBadge(issue.severity)} ${chalk.dim(issue.severity)}`);
+    console.log(`  ${chalk.dim('File:')} ${issue.file}:${chalk.white(issue.line)}`);
+    console.log(`  ${chalk.dim('Type:')} ${formatType(issue.type)}`);
+    console.log(`  ${chalk.dim('Issue:')} ${issue.description}\n`);
+    console.log(chalk.dim(`  ${issue.snippet}\n`));
 
-    const action = await prompt('Action: (f)ix, (s)kip, (q)uit: ');
+    const action = await prompt(chalk.cyan('  Action: (f)ix, (s)kip, (q)uit: '));
     
     if (action.toLowerCase() === 'f') {
-      console.log(chalk.yellow('Fixing...'));
+      console.log(chalk.yellow('  ⚡ Fixing...'));
       const { conversation } = agent.submit({
-        message: `Fix the slop at ${issue.file}:${issue.line} - ${issue.description}. Respond with: "Fixed: [summary]"`
+        message: `Fix: ${issue.file}:${issue.line} - ${issue.description}. Reply "Done" when fixed.`
       });
       await conversation;
-      console.log(chalk.green('✓ Fixed\n'));
+      console.log(chalk.green('  ✓ Fixed\n'));
     } else if (action.toLowerCase() === 'q') {
       break;
     } else {
-      console.log(chalk.dim('Skipped\n'));
+      console.log(chalk.dim('  ⏭️  Skipped\n'));
     }
   }
 }
 
-function exportReport(issues: SlopIssue[]): void {
-  const report = {
-    timestamp: new Date().toISOString(),
-    totalIssues: issues.length,
-    bySeverity: {
-      high: issues.filter(i => i.severity === 'high').length,
-      medium: issues.filter(i => i.severity === 'medium').length,
-      low: issues.filter(i => i.severity === 'low').length,
-    },
-    issues
-  };
+function showDetailedReport(issues: SlopIssue[]): void {
+  console.log(chalk.bold.cyan('\n╔════════════════════════════════════════════════╗'));
+  console.log(chalk.bold.cyan('║           📄 Detailed Issue Report            ║'));
+  console.log(chalk.bold.cyan('╚════════════════════════════════════════════════╝\n'));
 
-  const filename = `slop-report-${Date.now()}.json`;
-  require('fs').writeFileSync(filename, JSON.stringify(report, null, 2));
-  
-  console.log(chalk.green(`\n✓ Report exported to ${filename}\n`));
+  const byFile = issues.reduce((acc, issue) => {
+    if (!acc[issue.file]) acc[issue.file] = [];
+    acc[issue.file].push(issue);
+    return acc;
+  }, {} as Record<string, SlopIssue[]>);
+
+  for (const [file, fileIssues] of Object.entries(byFile)) {
+    console.log(chalk.bold(`\n  📁 ${file}`));
+    console.log(chalk.gray(`     ${fileIssues.length} issue(s)\n`));
+
+    fileIssues.forEach((issue, idx) => {
+      const prefix = idx === fileIssues.length - 1 ? '     └─' : '     ├─';
+      console.log(`${prefix} ${getSeverityBadge(issue.severity)} Line ${issue.line}: ${formatType(issue.type)}`);
+      console.log(`        ${chalk.dim(issue.description)}`);
+      console.log(chalk.gray(`        "${issue.snippet}"`));
+      console.log();
+    });
+  }
+
+  console.log(chalk.dim('  Press Enter to return to menu...'));
 }

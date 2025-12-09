@@ -2,15 +2,21 @@
 
 import { CursorAgent } from '@cursor-ai/january';
 import chalk from 'chalk';
+import { EventEmitter } from 'events';
 import { analyzeSlopHealth } from './analyzer.js';
 import { renderDashboard } from './dashboard.js';
 import { interactiveRemediation } from './remediation.js';
-import { EventEmitter } from 'events';
 
-EventEmitter.defaultMaxListeners = 20; // Increase the limit
+EventEmitter.defaultMaxListeners = 20;
 
 async function main() {
-  console.log(chalk.bold.cyan('🧹 Code Slop Cleaner\n'));
+  const isPreCommit = process.argv.includes('--pre-commit');
+  
+  if (!isPreCommit) {
+    console.log(chalk.bold.cyan('\n╔════════════════════════════════════════════════╗'));
+    console.log(chalk.bold.cyan('║           🧹 Code Slop Cleaner                 ║'));
+    console.log(chalk.bold.cyan('╚════════════════════════════════════════════════╝\n'));
+  }
 
   const apiKey = process.env.CURSOR_API_KEY;
   if (!apiKey) {
@@ -32,9 +38,24 @@ async function main() {
   
   if (issues.length > 0) {
     renderDashboard(issues);
-    await interactiveRemediation(agent, issues);
+    
+    if (isPreCommit) {
+      // Pre-commit mode: block if high severity issues
+      const highSeverity = issues.filter(i => i.severity === 'high');
+      if (highSeverity.length > 0) {
+        console.log(chalk.red(`\n❌ Found ${highSeverity.length} high-severity slop issues\n`));
+        process.exit(1); // Block commit
+      } else {
+        console.log(chalk.yellow(`\n⚠️  Found ${issues.length} slop issues (allowing commit)\n`));
+        process.exit(2); // Allow but warn
+      }
+    } else {
+      // Interactive mode
+      await interactiveRemediation(agent, issues);
+    }
   } else {
-    console.log(chalk.green.bold('\n✨ No slop detected! Your code is clean.\n'));
+    console.log(chalk.green.bold('\n  ✨ No slop detected! Your code is clean.\n'));
+    process.exit(0);
   }
 }
 

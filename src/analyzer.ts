@@ -1,36 +1,72 @@
 import { CursorAgent } from '@cursor-ai/january';
 import { SlopIssue } from './types.js';
 import chalk from 'chalk';
+import { execSync } from 'child_process';
 
 export async function analyzeSlopHealth(agent: CursorAgent): Promise<SlopIssue[]> {
   console.log(chalk.bold('🔍 Analyzing code slop...\n'));
 
+  // Pre-check: Get git diff locally first (no agent needed)
+  let diff: string;
   try {
+    diff = execSync('git diff main...HEAD', { encoding: 'utf-8' });
+  } catch (error) {
+    console.log(chalk.yellow('⚠️  Could not get git diff. Make sure you have commits on this branch.'));
+    return [];
+  }
+
+  if (!diff || diff.trim().length === 0) {
+    console.log(chalk.green('✨ No changes detected against main branch'));
+    return [];
+  }
+
+  // Quick local pre-filter: Only analyze if diff contains potential slop indicators
+  const slopIndicators = [
+    '// Initialize',
+    '// Check if',
+    '// Loop through',
+    '// Add ',
+    '// Get ',
+    '// Set ',
+    '// Return',
+    'as any',
+    'try {',
+    'catch (error)',
+    'catch (e)',
+  ];
+
+  const hasLikelySlop = slopIndicators.some(indicator => 
+    diff.toLowerCase().includes(indicator.toLowerCase())
+  );
+
+  if (!hasLikelySlop) {
+    console.log(chalk.green('✨ No obvious slop patterns detected in diff'));
+    return [];
+  }
+
+  const diffLines = diff.split('\n').length;
+  console.log(chalk.dim(`Analyzing ${diffLines} lines of changes...\n`));
+
+  try {
+    // Send pre-fetched diff to agent (saves a shell tool call)
     const { conversation } = agent.submit({
       message: `
-Compare the current branch against main and analyze the diff for AI-generated slop.
+Analyze this git diff for AI-generated slop. Focus ONLY on additions (lines starting with +).
 
-Run: git diff main...HEAD
+${diff}
 
-Then analyze the diff for these issues:
+Return a JSON array of issues (or [] if none):
+[{"type":"excessive-comments","file":"path.ts","line":10,"severity":"high","description":"brief desc","snippet":"code"}]
 
-1. **Excessive comments**: Obvious comments like "Initialize variable", "Check if exists", "Loop through array"
-2. **Defensive code**: Unnecessary try/catch blocks, excessive null checks in trusted code paths
-3. **Type casts**: 'as any' or unsafe type assertions to bypass TypeScript
-4. **Style inconsistencies**: Sudden verbose naming, different formatting, patterns unlike the rest of the file
+Valid types: excessive-comments, defensive-code, type-casts, style-inconsistency
 
-For EACH issue you find, create a JSON object with:
-{
-  "type": "excessive-comments" | "defensive-code" | "type-casts" | "style-inconsistency",
-  "file": "path/to/file.ts",
-  "line": 42,
-  "severity": "low" | "medium" | "high",
-  "description": "Brief description of the issue",
-  "snippet": "The actual problematic code (1-2 lines)"
-}
+Look for:
+- Obvious comments (// Initialize, // Check if, // Loop)
+- Unnecessary try/catch with no logging
+- "as any" casts
+- Suddenly verbose names
 
-Return ONLY a JSON array of these objects, nothing else.
-If no issues found, return empty array: []
+JSON only, no markdown:
       `.trim()
     });
 
@@ -43,28 +79,75 @@ If no issues found, return empty array: []
 }
 
 function parseSlopIssues(result: any): SlopIssue[] {
-  const text = extractTextFromConversation(result);
-  
-  const jsonMatch = text.match(/\[[\s\S]*\]/);
-  if (!jsonMatch) {
-    console.log(chalk.yellow('⚠️  No structured issues found in response'));
+  try {
+    if (!Array.isArray(result) || result.length === 0) {
+      return [];
+    }
+
+    const turn = result[0]?.turn;
+    if (!turn?.steps) {
+      return [];
+    }
+
+    const assistantMessage = turn.steps
+      .filter((step: any) => step.type === 'assistantMessage')
+      .pop();
+
+    if (!assistantMessage?.message?.text) {
+      return [];
+    }
+
+    let text = assistantMessage.message.text;
+
+    // Remove markdown code blocks
+    const codeBlockMatch = text.match(/```(?:json)?\s*(\[[\s\S]*?\])\s*```/);
+    if (codeBlockMatch) {
+      text = codeBlockMatch[1];
+    }
+
+    const jsonMatch = text.match(/\[\s*\{?[\s\S]*?\]/) || text.match(/\[\s*\]/);
+    
+    if (!jsonMatch) {
+      return [];
+    }
+
+    const issues = JSON.parse(jsonMatch[0]);
+    
+    if (!Array.isArray(issues)) {
+      return [];
+    }
+
+    const mappedIssues = issues.map((issue: any) => ({
+      ...issue,
+      type: mapIssueType(issue.type)
+    }));
+
+    const validIssues = mappedIssues.filter((issue: SlopIssue) => {
+      return issue.type && issue.file && issue.line && issue.severity && issue.description;
+    });
+
+    if (validIssues.length > 0) {
+      console.log(chalk.green(`✓ Found ${validIssues.length} slop issues\n`));
+    }
+    
+    return validIssues;
+    
+  } catch (error) {
+    console.error(chalk.red('Error parsing:'), error);
     return [];
   }
-
-  const issues = JSON.parse(jsonMatch[0]);
-  
-  if (!Array.isArray(issues)) {
-    console.log(chalk.yellow('⚠️  Response was not an array'));
-    return [];
-  }
-
-  console.log(chalk.green(`✓ Found ${issues.length} potential slop issues\n`));
-  return issues;
 }
 
-function extractTextFromConversation(conversation: any): string {
-  if (typeof conversation === 'string') return conversation;
-  if (conversation?.text) return conversation.text;
-  if (conversation?.content) return conversation.content;
-  return JSON.stringify(conversation);
+function mapIssueType(type: string): SlopIssue['type'] {
+  const typeMap: Record<string, SlopIssue['type']> = {
+    'excessive-comments': 'excessive-comments',
+    'unnecessary-try-catch': 'defensive-code',
+    'as-any': 'type-casts',
+    'overly-verbose-name': 'style-inconsistency',
+    'defensive-code': 'defensive-code',
+    'type-casts': 'type-casts',
+    'style-inconsistency': 'style-inconsistency'
+  };
+
+  return typeMap[type] || 'style-inconsistency';
 }

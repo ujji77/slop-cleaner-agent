@@ -4,8 +4,11 @@
   "type": "module",
   "scripts": {
     "dev": "tsx src/index.ts",
+    "slop": "tsx src/index.ts",
+    "install-hooks": "tsx src/install-hooks.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "test": "tsx hello-agent.ts"
   },
   "bin": {
     "slop-cleaner": "./dist/index.js"
